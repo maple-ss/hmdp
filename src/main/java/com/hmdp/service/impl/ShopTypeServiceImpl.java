@@ -1,10 +1,20 @@
 package com.hmdp.service.impl;
 
+import cn.hutool.core.util.StrUtil;
+import cn.hutool.json.JSONUtil;
+import com.fasterxml.jackson.databind.jsonschema.JsonSchema;
+import com.hmdp.dto.Result;
 import com.hmdp.entity.ShopType;
 import com.hmdp.mapper.ShopTypeMapper;
 import com.hmdp.service.IShopTypeService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+
+import javax.annotation.Resource;
+import java.util.List;
+
+import static com.hmdp.utils.RedisConstants.CACHE_SHOP_TYPE_KEY;
 
 /**
  * <p>
@@ -17,4 +27,22 @@ import org.springframework.stereotype.Service;
 @Service
 public class ShopTypeServiceImpl extends ServiceImpl<ShopTypeMapper, ShopType> implements IShopTypeService {
 
+    @Resource
+    StringRedisTemplate stringRedisTemplate;
+    @Override
+    public Result queryShopTypeList() {
+        String key = CACHE_SHOP_TYPE_KEY;
+        //在cache中查找是否存在
+        String shopTypesJson = stringRedisTemplate.opsForValue().get(key);
+        //存在直接返回
+        if (StrUtil.isNotBlank(shopTypesJson)) {
+            List<ShopType> shopTypes = JSONUtil.toList(shopTypesJson,ShopType.class);
+            return Result.ok(shopTypes);
+        }
+        //不存在则在数据库中查找
+        List<ShopType> shopTypes = query().orderByAsc("sort").list();
+        //把数据存入redis当中
+        stringRedisTemplate.opsForValue().set(key,JSONUtil.toJsonStr(shopTypes));
+        return Result.ok(shopTypes);
+    }
 }

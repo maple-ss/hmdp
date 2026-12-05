@@ -1,6 +1,7 @@
 package com.hmdp.utils;
 
 public class RedisConstants {
+    public static final String CACHE_SHOP_TYPE_KEY = "cache:shopType:";
     public static final String LOGIN_CODE_KEY = "login:code:";
     public static final Long LOGIN_CODE_TTL = 2L;
     // TODO [P0-5] 增加验证码发送冷却和登录失败次数限制。
