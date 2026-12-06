@@ -9,6 +9,7 @@ import com.hmdp.entity.Shop;
 import com.hmdp.mapper.ShopMapper;
 import com.hmdp.service.IShopService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.hmdp.utils.CacheClient;
 import com.hmdp.utils.RedisData;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -36,14 +37,23 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
     @Resource
     private StringRedisTemplate stringRedisTemplate;
+    @Resource
+    private CacheClient cacheClient;
 
     @Override
     public Result queryShopById(Long id) {
 
         //缓存穿透(如果数据库也没查到就给redis建一个空的缓存)
-        //  Shop shop=queryWithPassThrough(id);
+        //Shop shop = cacheClient.queryWithPassThrough(CACHE_SHOP_KEY, id, Shop.class, this::getById, CACHE_SHOP_TTL, TimeUnit.MINUTES);
         //解决缓存穿透与版本缓存击穿(通过互斥锁解决)
-        Shop shop = queryWithMutex(id);
+        Shop shop = cacheClient.queryWithMutex(
+                CACHE_SHOP_KEY,
+                id,
+                Shop.class,
+                LOCK_SHOP_KEY,
+                CACHE_SHOP_TTL,
+                TimeUnit.MINUTES,
+                this::getById);
         //逻辑过期解决缓存击穿
         if(shop == null){
             return Result.fail("店铺不存在");
@@ -52,8 +62,10 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         return Result.ok(shop);
 
     }
-//    只解决缓存穿透
-//    public Shop queryWithPassThrough(Long id){
+
+//
+//    //根据id查询店铺，解决缓存击穿和穿透版本(互斥锁版本)
+//    public Shop queryWithMutex(Long id){
 //        String key = CACHE_SHOP_KEY + id;
 //        //先在redis中查找是否有这个店铺
 //        String shopJSON = stringRedisTemplate.opsForValue().get(key);
@@ -66,75 +78,49 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 //        if(shopJSON != null){
 //            return null;
 //        }
-//        //没有则在数据库中查找
-//        Shop shop = getById(id);
-//        //没查到返回fail
-//        if (shop==null) {
-//            stringRedisTemplate.opsForValue().set(key,"",CACHE_NULL_TTL, TimeUnit.MINUTES);
-//            return null;
+//        //缓存层没找到,要加锁查询数据库
+//
+//        //TODO 从在redis中读完数据到抢锁这中间这一部分时间，可能别的线程已经把redis写好了，但是我们读的是空的
+//        String lockKey = "lock:shop:" + id;
+//        boolean islock = false;
+//        try {
+//            //上锁
+//            islock = tryLock(lockKey);
+//            if(!islock){
+//                Thread.sleep(200);
+//                //递归调用，从redis中再查一次
+//                return queryWithMutex(id);
+//            }
+//            //抢到锁了，二次校验一下
+//            shopJSON = stringRedisTemplate.opsForValue().get(key);
+//            //找到了则直接返回
+//            if (StrUtil.isNotBlank(shopJSON)) {
+//                Shop shop = JSONUtil.toBean(shopJSON, Shop.class);
+//                return shop;
+//            }
+//            //如果不等于null，说明命中了空字符串，返回不存在这个商铺(防止缓存穿透)
+//            if(shopJSON != null){
+//                return null;
+//            }
+//            //抢到锁了,则在数据库中查找
+//            Shop shop = getById(id);
+//            //没查到返回fail
+//            if (shop==null) {
+//                stringRedisTemplate.opsForValue().set(key,"",CACHE_NULL_TTL, TimeUnit.MINUTES);
+//                return null;
+//            }
+//            //查到了放到redis当中
+//            stringRedisTemplate.opsForValue().set(key,JSONUtil.toJsonStr(shop),CACHE_SHOP_TTL, TimeUnit.MINUTES);
+//            return shop;
+//        } catch (InterruptedException e) {
+//            throw new RuntimeException(e);
+//        } finally {
+//            //只有抢到锁的线程才能释放锁
+//            if(islock){
+//                unlock(lockKey);
+//            }
 //        }
-//        //查到了放到redis当中
-//        stringRedisTemplate.opsForValue().set(key,JSONUtil.toJsonStr(shop),CACHE_SHOP_TTL, TimeUnit.MINUTES);
-//        return shop;
 //    }
-
-    //根据id查询店铺，解决缓存击穿和穿透版本(互斥锁版本)
-    public Shop queryWithMutex(Long id){
-        String key = CACHE_SHOP_KEY + id;
-        //先在redis中查找是否有这个店铺
-        String shopJSON = stringRedisTemplate.opsForValue().get(key);
-        //找到了则直接返回
-        if (StrUtil.isNotBlank(shopJSON)) {
-            Shop shop = JSONUtil.toBean(shopJSON, Shop.class);
-            return shop;
-        }
-        //如果不等于null，说明命中了空字符串，返回不存在这个商铺(防止缓存穿透)
-        if(shopJSON != null){
-            return null;
-        }
-        //缓存层没找到,要加锁查询数据库
-
-        //TODO 从在redis中读完数据到抢锁这中间这一部分时间，可能别的线程已经把redis写好了，但是我们读的是空的
-        String lockKey = "lock:shop:" + id;
-        boolean islock = false;
-        try {
-            //上锁
-            islock = tryLock(lockKey);
-            if(!islock){
-                Thread.sleep(200);
-                //递归调用，从redis中再查一次
-                return queryWithMutex(id);
-            }
-            //抢到锁了，二次校验一下
-            shopJSON = stringRedisTemplate.opsForValue().get(key);
-            //找到了则直接返回
-            if (StrUtil.isNotBlank(shopJSON)) {
-                Shop shop = JSONUtil.toBean(shopJSON, Shop.class);
-                return shop;
-            }
-            //如果不等于null，说明命中了空字符串，返回不存在这个商铺(防止缓存穿透)
-            if(shopJSON != null){
-                return null;
-            }
-            //抢到锁了,则在数据库中查找
-            Shop shop = getById(id);
-            //没查到返回fail
-            if (shop==null) {
-                stringRedisTemplate.opsForValue().set(key,"",CACHE_NULL_TTL, TimeUnit.MINUTES);
-                return null;
-            }
-            //查到了放到redis当中
-            stringRedisTemplate.opsForValue().set(key,JSONUtil.toJsonStr(shop),CACHE_SHOP_TTL, TimeUnit.MINUTES);
-            return shop;
-        } catch (InterruptedException e) {
-            throw new RuntimeException(e);
-        } finally {
-            //只有抢到锁的线程才能释放锁
-            if(islock){
-                unlock(lockKey);
-            }
-        }
-    }
 
 
     //建立一个线程池，有十个线程
@@ -208,6 +194,11 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         return shop;
     }
 
+    /**
+     * 更新数据库shop，同时删除缓存
+     * @param shop
+     * @return
+     */
     @Override
     @Transactional
     public Result update(Shop shop) {
