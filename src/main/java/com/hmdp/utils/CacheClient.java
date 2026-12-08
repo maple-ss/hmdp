@@ -5,6 +5,7 @@ import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONUtil;
 import com.hmdp.entity.Shop;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
 import java.util.concurrent.TimeUnit;
@@ -12,6 +13,7 @@ import java.util.function.Function;
 
 import static com.hmdp.utils.RedisConstants.*;
 
+@Component
 public class CacheClient {
 
     private final StringRedisTemplate stringRedisTemplate;
@@ -41,9 +43,9 @@ public class CacheClient {
      */
     public void setWithLogicalExpire(String key, Object value, Long time, TimeUnit unit){
         RedisData redisData = new RedisData();
-        redisData.setExpireTime(LocalDateTime.now().plusSeconds(time));
+        redisData.setExpireTime(LocalDateTime.now().plusNanos(unit.toNanos(time)));
         redisData.setData(value);
-        stringRedisTemplate.opsForValue().set(key, JSONUtil.toJsonStr(redisData),time,unit);
+        stringRedisTemplate.opsForValue().set(key, JSONUtil.toJsonStr(redisData));
     }
 
     /**
@@ -74,7 +76,7 @@ public class CacheClient {
         R r = dbFallback.apply(id);
         //没查到返回fail
         if (r==null) {
-            set(keyPrefix+id,"",CACHE_NULL_TTL,unit);
+            set(keyPrefix+id,"",CACHE_NULL_TTL,TimeUnit.MINUTES);
             return null;
         }
         //查到了放到redis当中
