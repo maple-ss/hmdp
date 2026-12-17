@@ -125,13 +125,22 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
                 userDTO,
                 new HashMap<>(),
                 CopyOptions.create()
-                        .setIgnoreNullValue(true)
-                        .setFieldValueEditor((fieldName, fieldValue) -> fieldValue.toString())
+                        .setIgnoreNullValue(true)//忽略所有为null的值
+                        .setFieldValueEditor((fieldName, fieldValue) -> fieldValue.toString())//把每一个字段的value变成string类型
         );
-
+        //每次登录生成的toke都是不一样的，时效是120分钟
         String tokenKey = LOGIN_USER_KEY + token;
         stringRedisTemplate.opsForHash().putAll(tokenKey, userMap);
         stringRedisTemplate.expire(tokenKey, 120, TimeUnit.MINUTES);
+        //登录成功了会返回一个类似这种的东西
+        /**
+         * {
+         *   "success": true,
+         *   "data": "8a72c8f2-8bd4-4dc1-b0b5-51e6a1d324e5"
+         * }
+         * 其中我们放进去的token就是这里的data
+         * 每次登录生成的toke都是不一样的，时效是120分钟
+         */
         return Result.ok(token);
     }
 
